@@ -91,6 +91,16 @@ class NodeTests(unittest.TestCase):
             finally:
                 restarted.storage.close()
 
+    def test_advertised_peer_endpoint_is_published(self):
+        with tempfile.TemporaryDirectory() as directory:
+            node = MicrocoinNode(seed=None, database=str(Path(directory) / "node.sqlite3"),
+                                 advertise_url="https://node.example")
+            try:
+                self.assertNotIn("https://node.example", node.peer_list())
+                self.assertIn("https://node.example", node.peer_list(include_self=True))
+            finally:
+                node.storage.close()
+
     def test_stale_mining_header_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             node = MicrocoinNode(seed=None, database=str(Path(directory) / "node.sqlite3"))
