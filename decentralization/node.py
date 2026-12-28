@@ -6,10 +6,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 from urllib.request import Request, urlopen
 
-from .consensus import HeaderChain, NETWORK_ID, PROTOCOL_VERSION
+from .consensus import HeaderChain, NETWORK_ID, PROTOCOL_VERSION, ConsensusError
 from .storage import NodeStorage
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
@@ -67,6 +67,16 @@ class MicrocoinNode:
     def peer_list(self):
         with self.lock:
             return sorted(self.peers)
+
+    def get_mining_job(self, miner):
+        with self.lock:
+            return self.chain.mining_job(miner)
+
+    def submit_mined_header(self, header):
+        with self.lock:
+            digest = self.chain.append(header)
+            self.storage.save_headers(self.chain)
+            return {"accepted": True, "hash": digest, "status": self.chain.status()}
 
     def receive_headers(self, headers):
         candidate = HeaderChain.from_headers(headers)
@@ -132,7 +142,7 @@ class MicrocoinNode:
     def handler(self):
         node = self
         class Handler(BaseHTTPRequestHandler):
-            server_version = "MicrocoinTestnet/0.2"
+            server_version = "MicrocoinTestnet/0.3"
 
             def _send(self, status, payload):
                 raw = json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -150,7 +160,8 @@ class MicrocoinNode:
                 return json.loads(self.rfile.read(length).decode("utf-8"))
 
             def do_GET(self):
-                path = urlparse(self.path).path
+                parsed = urlparse(self.path)
+                path = parsed.path
                 if path == "/v1/status":
                     self._send(200, node.snapshot())
                 elif path == "/v1/peers":
@@ -158,6 +169,12 @@ class MicrocoinNode:
                 elif path == "/v1/headers":
                     self._send(200, {"network": NETWORK_ID, "protocol": PROTOCOL_VERSION,
                                      "headers": node.export_headers()})
+                elif path == "/v1/mining/job":
+                    miner = parse_qs(parsed.query).get("miner", [""])[0]
+                    try:
+                        self._send(200, node.get_mining_job(miner))
+                    except ConsensusError as exc:
+                        self._send(400, {"error": str(exc)})
                 else:
                     self._send(404, {"error": "not found"})
 
@@ -168,6 +185,8 @@ class MicrocoinNode:
                     if path == "/v1/peers":
                         peer = node.add_peer(body["peer"])
                         self._send(200, {"added": peer})
+                    elif path == "/v1/mining/submit":
+                        self._send(200, node.submit_mined_header(body.get("header")))
                     elif path == "/v1/headers":
                         if body.get("network") != NETWORK_ID or body.get("protocol") != PROTOCOL_VERSION:
                             raise ValueError("wrong network or protocol")
@@ -186,7 +205,7 @@ class MicrocoinNode:
                                          "known_peers": len(node.peer_list()), "status": status})
                     else:
                         self._send(404, {"error": "not found"})
-                except (ValueError, KeyError, TypeError) as exc:
+                except (ValueError, KeyError, TypeError, ConsensusError) as exc:
                     self._send(400, {"error": str(exc)})
 
             def log_message(self, fmt, *args):
