@@ -1,0 +1,31 @@
+[Unit]
+Description=Microcoin experimental P2P testnet node
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=microcoin
+Group=microcoin
+WorkingDirectory=/opt/microcoin
+Environment=PYTHONUNBUFFERED=1
+Environment=MICROCOIN_HOST=127.0.0.1
+Environment=MICROCOIN_PORT=18444
+Environment=MICROCOIN_DATABASE=/var/lib/microcoin/node.sqlite3
+Environment=MICROCOIN_SEED=https://zmserv.pythonanywhere.com
+Environment=MICROCOIN_GOSSIP_INTERVAL=15
+StateDirectory=microcoin
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -m decentralization.node
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/microcoin
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictS של
