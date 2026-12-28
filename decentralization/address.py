@@ -75,7 +75,7 @@ def encode_address(witness_program: bytes, witness_version: int = 0) -> str:
     data = [witness_version] + _convertbits(witness_program, 8, 5, True)
     constant = BECH32_CONST if witness_version == 0 else BECH32M_CONST
     combined = data + _checksum(HRP, data, constant)
-    return HRP + "1" + "".join(CHARSET[value] for value in combined)
+    return (HRP + "1" + "".join(CHARSET[value] for value in combined)).upper()
 
 
 def decode_address(address: str):
