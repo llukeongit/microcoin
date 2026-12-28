@@ -1,17 +1,15 @@
+import hashlib
 import unittest
-from decentralization.consensus import DEFAULT_DIFFICULTY, GENESIS_HEADER, HeaderChain, ConsensusError, header_hash
+from decentralization.consensus import DEFAULT_DIFFICULTY, GENESIS_HEADER, HeaderChain, ConsensusError, header_hash, mining_challenge, proof_hash
 from decentralization.node import normalize_peer
 
 
 def mine_header(previous, timestamp, difficulty, miner="test-miner"):
-    header = {
-        "version": 1, "network": "microcoin-testnet-v1",
-        "height": previous["height"] + 1,
-        "previous_hash": header_hash(previous), "timestamp": timestamp,
-        "difficulty": difficulty, "nonce": 0, "miner": miner,
-    }
+    header = {"version": 1, "network": "microcoin-testnet-v1",
+              "height": previous["height"] + 1, "previous_hash": header_hash(previous),
+              "timestamp": timestamp, "difficulty": difficulty, "nonce": 0, "miner": miner}
     target = 1 << (256 - difficulty)
-    while int(header_hash(header), 16) >= target:
+    while int(proof_hash(header), 16) >= target:
         header["nonce"] += 1
     return header
 
@@ -34,16 +32,26 @@ class ConsensusTests(unittest.TestCase):
     def test_slow_block_reduces_difficulty(self):
         chain = HeaderChain()
         chain.append(mine_header(GENESIS_HEADER, 180, DEFAULT_DIFFICULTY))
-        second = mine_header(chain.headers[-1], 540, chain.expected_next_difficulty())
-        chain.append(second)
+        chain.append(mine_header(chain.headers[-1], 540, chain.expected_next_difficulty()))
         self.assertLess(chain.expected_next_difficulty(), DEFAULT_DIFFICULTY)
 
     def test_fast_block_increases_difficulty(self):
         chain = HeaderChain()
         chain.append(mine_header(GENESIS_HEADER, 180, DEFAULT_DIFFICULTY))
-        second = mine_header(chain.headers[-1], 330, chain.expected_next_difficulty())
-        chain.append(second)
+        chain.append(mine_header(chain.headers[-1], 330, chain.expected_next_difficulty()))
         self.assertGreater(chain.expected_next_difficulty(), DEFAULT_DIFFICULTY)
+
+    def test_job_challenge_commits_to_header_template(self):
+        chain = HeaderChain()
+        job = chain.mining_job("worker-1", timestamp=180)
+        self.assertEqual(job["previous_hash"], chain.tip_hash)
+        self.assertEqual(job["job_id"], mining_challenge(job["header"]))
+        self.assertNotEqual(job["job_id"], mining_challenge(dict(job["header"], miner="worker-2")))
+
+    def test_proof_is_challenge_plus_ascii_nonce(self):
+        header = HeaderChain().mining_job("worker-1", timestamp=180)["header"]
+        expected = hashlib.blake2s(bytes.fromhex(mining_challenge(header)) + b"0", digest_size=32).hexdigest()
+        self.assertEqual(proof_hash(header), expected)
 
     def test_invalid_previous_hash_is_rejected(self):
         chain = HeaderChain()
