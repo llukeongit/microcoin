@@ -59,7 +59,11 @@ listener directly to the public internet.
 
 Configuration can be supplied through CLI arguments or environment variables:
 `MICROCOIN_HOST`, `MICROCOIN_PORT`, `MICROCOIN_DATABASE`,
-`MICROCOIN_SEED`, and `MICROCOIN_GOSSIP_INTERVAL`.
+`MICROCOIN_SEED`, `MICROCOIN_GOSSIP_INTERVAL`, and
+`MICROCOIN_ADVERTISE_URL`. Set the advertised URL to this node's externally
+reachable HTTPS origin so peers can discover and contact it. Leave it empty for
+local-only nodes. The Docker Compose port is loopback-only by default; configure
+a public reverse proxy and DNS before setting an advertised URL.
 
 ## Container deployment
 
