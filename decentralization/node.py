@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,11 +14,14 @@ from .consensus import HeaderChain, NETWORK_ID, PROTOCOL_VERSION, ConsensusError
 from .storage import NodeStorage
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_PEERS = 256
 PEER_TIMEOUT = 5
 DEFAULT_SEED = "https://zmserv.pythonanywhere.com"
 
 
 def normalize_peer(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("peer must be a URL string")
     parsed = urlparse(value.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("peer must be an http(s) URL with a hostname")
@@ -25,6 +29,8 @@ def normalize_peer(value: str) -> str:
         raise ValueError("peer URLs must not contain credentials")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
         raise ValueError("peer URL must contain only scheme, host and optional port")
+    if parsed.port is not None and not 1 <= parsed.port <= 65535:
+        raise ValueError("peer port is invalid")
     return value.strip().rstrip("/")
 
 
@@ -43,7 +49,9 @@ class MicrocoinNode:
         self.lock = threading.RLock()
         self.httpd = None
         for peer in self.storage.load_peers():
-            self.peers.add(normalize_peer(peer))
+            normalized = normalize_peer(peer)
+            if len(self.peers) < MAX_PEERS:
+                self.peers.add(normalized)
         for peer in peers or []:
             self.add_peer(peer)
         if seed:
@@ -52,6 +60,8 @@ class MicrocoinNode:
     def add_peer(self, peer: str) -> str:
         normalized = normalize_peer(peer)
         with self.lock:
+            if normalized not in self.peers and len(self.peers) >= MAX_PEERS:
+                raise ValueError("peer limit reached")
             self.peers.add(normalized)
             self.storage.add_peer(normalized, int(time.time()))
         return normalized
@@ -96,7 +106,10 @@ class MicrocoinNode:
             raw = response.read(MAX_REQUEST_BYTES + 1)
         if len(raw) > MAX_REQUEST_BYTES:
             raise ValueError("peer response exceeds size limit")
-        return json.loads(raw.decode("utf-8"))
+        result = json.loads(raw.decode("utf-8"))
+        if not isinstance(result, dict):
+            raise ValueError("peer response must be a JSON object")
+        return result
 
     def gossip_once(self):
         discovered = set()
@@ -104,7 +117,7 @@ class MicrocoinNode:
         for peer in self.peer_list():
             try:
                 peer_payload = self._request_json(peer + "/v1/peers")
-                for candidate in peer_payload.get("peers", []):
+                for candidate in peer_payload.get("peers", [])[:64]:
                     try:
                         discovered.add(normalize_peer(candidate))
                     except (ValueError, TypeError):
@@ -123,9 +136,12 @@ class MicrocoinNode:
         discovered.discard(own)
         added = False
         for peer in discovered:
-            if peer not in self.peer_list():
-                self.add_peer(peer)
-                added = True
+            if peer not in self.peer_list() and len(self.peer_list()) < MAX_PEERS:
+                try:
+                    self.add_peer(peer)
+                    added = True
+                except ValueError:
+                    continue
         if added or changed_any:
             self.announce()
         return changed_any, len(discovered)
@@ -142,27 +158,42 @@ class MicrocoinNode:
     def handler(self):
         node = self
         class Handler(BaseHTTPRequestHandler):
-            server_version = "MicrocoinTestnet/0.3"
+            server_version = "MicrocoinNode/1"
 
             def _send(self, status, payload):
                 raw = json.dumps(payload, sort_keys=True).encode("utf-8")
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(raw)
 
             def _body(self):
-                length = int(self.headers.get("Content-Length", "0"))
-                if length < 0 or length > MAX_REQUEST_BYTES:
-                    raise ValueError("request body too large")
-                return json.loads(self.rfile.read(length).decode("utf-8"))
+                if self.headers.get("Transfer-Encoding"):
+                    raise ValueError("transfer-encoded request bodies are not supported")
+                raw_length = self.headers.get("Content-Length")
+                if raw_length is None or not raw_length.isdigit():
+                    raise ValueError("a valid Content-Length header is required")
+                length = int(raw_length)
+                if length <= 0 or length > MAX_REQUEST_BYTES:
+                    raise ValueError("request body size is invalid")
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError("incomplete request body")
+                body = json.loads(raw.decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("request JSON must be an object")
+                return body
 
             def do_GET(self):
                 parsed = urlparse(self.path)
                 path = parsed.path
-                if path == "/v1/status":
+                if path == "/healthz":
+                    self._send(200, {"ok": True, "network": NETWORK_ID})
+                elif path == "/v1/status":
                     self._send(200, node.snapshot())
                 elif path == "/v1/peers":
                     self._send(200, {"peers": node.peer_list()})
@@ -195,7 +226,10 @@ class MicrocoinNode:
                     elif path == "/v1/gossip":
                         if body.get("network") != NETWORK_ID or body.get("protocol") != PROTOCOL_VERSION:
                             raise ValueError("wrong network or protocol")
-                        for candidate in body.get("peers", [])[:64]:
+                        candidates = body.get("peers", [])
+                        if not isinstance(candidates, list):
+                            raise ValueError("peers must be a list")
+                        for candidate in candidates[:64]:
                             try:
                                 node.add_peer(candidate)
                             except (ValueError, TypeError):
@@ -215,36 +249,40 @@ class MicrocoinNode:
     def serve_forever(self):
         self.httpd = ThreadingHTTPServer((self.host, self.port), self.handler())
         self.httpd.daemon_threads = True
-        print("Microcoin testnet peer listening on %s:%s" % (self.host, self.port))
-        print("Network: %s | target: %ss | seed: %s" %
-              (NETWORK_ID, self.chain.status()["target_block_seconds"], DEFAULT_SEED))
+        self.httpd.request_queue_size = 64
+        print("Microcoin node listening on %s:%s" % (self.host, self.port), flush=True)
         try:
-            self.httpd.serve_forever()
+            self.httpd.serve_forever(poll_interval=0.5)
         finally:
             self.httpd.server_close()
             self.storage.close()
 
     def start_gossip_loop(self, interval=15):
+        stop = threading.Event()
         def loop():
-            while True:
+            while not stop.is_set():
                 self.gossip_once()
-                time.sleep(interval)
-        thread = threading.Thread(target=loop, daemon=True)
+                stop.wait(interval)
+        thread = threading.Thread(target=loop, name="microcoin-gossip", daemon=True)
         thread.start()
         return thread
 
 
 def main():
     parser = argparse.ArgumentParser(description="Microcoin header-only testnet peer")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=18444)
+    parser.add_argument("--host", default=os.environ.get("MICROCOIN_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("MICROCOIN_PORT", "18444")))
     parser.add_argument("--peer", action="append", default=[])
-    parser.add_argument("--seed", default=DEFAULT_SEED)
-    parser.add_argument("--database", default="microcoin-node.sqlite3")
-    parser.add_argument("--gossip-interval", type=int, default=15)
+    parser.add_argument("--seed", default=os.environ.get("MICROCOIN_SEED", DEFAULT_SEED))
+    parser.add_argument("--database", default=os.environ.get("MICROCOIN_DATABASE", "microcoin-node.sqlite3"))
+    parser.add_argument("--gossip-interval", type=int, default=int(os.environ.get("MICROCOIN_GOSSIP_INTERVAL", "15")))
     args = parser.parse_args()
+    if args.port < 1 or args.port > 65535:
+        parser.error("--port must be between 1 and 65535")
+    if args.gossip_interval < 5:
+        parser.error("--gossip-interval must be at least 5 seconds")
     node = MicrocoinNode(args.host, args.port, args.peer, args.seed, args.database)
-    node.start_gossip_loop(max(5, args.gossip_interval))
+    node.start_gossip_loop(args.gossip_interval)
     node.serve_forever()
 
 
