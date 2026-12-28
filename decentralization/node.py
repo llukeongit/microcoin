@@ -36,8 +36,9 @@ def normalize_peer(value: str) -> str:
 
 class MicrocoinNode:
     def __init__(self, host="127.0.0.1", port=18444, peers=None,
-                 seed=DEFAULT_SEED, database="microcoin-node.sqlite3"):
+                 seed=DEFAULT_SEED, database="microcoin-node.sqlite3", advertise_url=None):
         self.host, self.port = host, int(port)
+        self.advertise_url = normalize_peer(advertise_url) if advertise_url else None
         self.storage = NodeStorage(database)
         self.chain = HeaderChain()
         stored = self.storage.load_headers()
@@ -74,9 +75,12 @@ class MicrocoinNode:
         with self.lock:
             return self.chain.export()
 
-    def peer_list(self):
+    def peer_list(self, include_self=False):
         with self.lock:
-            return sorted(self.peers)
+            peers = set(self.peers)
+            if include_self and self.advertise_url:
+                peers.add(self.advertise_url)
+            return sorted(peers)
 
     def get_mining_job(self, miner):
         with self.lock:
@@ -134,6 +138,8 @@ class MicrocoinNode:
                 continue
         own = "http://%s:%s" % (self.host, self.port)
         discovered.discard(own)
+        if self.advertise_url:
+            discovered.discard(self.advertise_url)
         added = False
         for peer in discovered:
             if peer not in self.peer_list() and len(self.peer_list()) < MAX_PEERS:
@@ -148,7 +154,7 @@ class MicrocoinNode:
 
     def announce(self):
         payload = {"network": NETWORK_ID, "protocol": PROTOCOL_VERSION,
-                   "peers": self.peer_list(), "headers": self.export_headers()}
+                   "peers": self.peer_list(include_self=True), "headers": self.export_headers()}
         for peer in self.peer_list():
             try:
                 self._request_json(peer + "/v1/gossip", payload)
@@ -196,7 +202,7 @@ class MicrocoinNode:
                 elif path == "/v1/status":
                     self._send(200, node.snapshot())
                 elif path == "/v1/peers":
-                    self._send(200, {"peers": node.peer_list()})
+                    self._send(200, {"peers": node.peer_list(include_self=True)})
                 elif path == "/v1/headers":
                     self._send(200, {"network": NETWORK_ID, "protocol": PROTOCOL_VERSION,
                                      "headers": node.export_headers()})
@@ -274,6 +280,7 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.environ.get("MICROCOIN_PORT", "18444")))
     parser.add_argument("--peer", action="append", default=[])
     parser.add_argument("--seed", default=os.environ.get("MICROCOIN_SEED", DEFAULT_SEED))
+    parser.add_argument("--advertise", default=os.environ.get("MICROCOIN_ADVERTISE_URL", ""))
     parser.add_argument("--database", default=os.environ.get("MICROCOIN_DATABASE", "microcoin-node.sqlite3"))
     parser.add_argument("--gossip-interval", type=int, default=int(os.environ.get("MICROCOIN_GOSSIP_INTERVAL", "15")))
     args = parser.parse_args()
@@ -281,7 +288,7 @@ def main():
         parser.error("--port must be between 1 and 65535")
     if args.gossip_interval < 5:
         parser.error("--gossip-interval must be at least 5 seconds")
-    node = MicrocoinNode(args.host, args.port, args.peer, args.seed, args.database)
+    node = MicrocoinNode(args.host, args.port, args.peer, args.seed, args.database, args.advertise or None)
     node.start_gossip_loop(args.gossip_interval)
     node.serve_forever()
 
