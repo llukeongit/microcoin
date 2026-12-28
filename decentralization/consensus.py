@@ -29,7 +29,25 @@ def canonical_header(header: Dict) -> bytes:
 
 
 def header_hash(header: Dict) -> str:
+    """Stable block ID over the complete canonical header."""
     return hashlib.blake2s(canonical_header(header), digest_size=32).hexdigest()
+
+
+def mining_challenge(header: Dict) -> str:
+    """Nonce-independent challenge committing to every other header field."""
+    template = {key: value for key, value in header.items() if key != "nonce"}
+    return hashlib.blake2s(canonical_header(template), digest_size=32).hexdigest()
+
+
+def proof_hash(header: Dict) -> str:
+    """BLAKE2s(challenge || ASCII decimal nonce), DUCO-style."""
+    nonce = header.get("nonce")
+    if isinstance(nonce, bool) or not isinstance(nonce, int) or nonce < 0:
+        raise ConsensusError("nonce must be a non-negative integer")
+    return hashlib.blake2s(
+        bytes.fromhex(mining_challenge(header)) + str(nonce).encode("ascii"),
+        digest_size=32,
+    ).hexdigest()
 
 
 GENESIS_HASH = header_hash(GENESIS_HEADER)
@@ -86,11 +104,11 @@ def validate_header(header: Dict, previous: Dict, before_previous: Dict | None =
         raise ConsensusError("nonce must be a non-negative integer")
     if not isinstance(header["miner"], str) or not header["miner"] or len(header["miner"]) > 64:
         raise ConsensusError("miner tag must be 1..64 characters")
-    digest = header_hash(header)
+    digest = proof_hash(header)
     target = 1 << (256 - header["difficulty"])
     if int(digest, 16) >= target:
         raise ConsensusError("insufficient proof-of-work")
-    return digest
+    return header_hash(header)
 
 
 class HeaderChain:
@@ -114,6 +132,25 @@ class HeaderChain:
     def expected_next_difficulty(self) -> int:
         before = self.headers[-2] if len(self.headers) > 1 else None
         return next_difficulty(self.headers[-1], before)
+
+    def mining_job(self, miner: str, timestamp: int | None = None) -> Dict:
+        if not isinstance(miner, str) or not miner or len(miner) > 64:
+            raise ConsensusError("miner tag must be 1..64 characters")
+        import time
+        previous = self.headers[-1]
+        job_timestamp = int(time.time()) if timestamp is None else timestamp
+        if isinstance(job_timestamp, bool) or not isinstance(job_timestamp, int) or job_timestamp <= previous["timestamp"]:
+            raise ConsensusError("job timestamp must be later than the previous block")
+        header = {
+            "version": PROTOCOL_VERSION, "network": NETWORK_ID,
+            "height": previous["height"] + 1, "previous_hash": self.tip_hash,
+            "timestamp": job_timestamp, "difficulty": self.expected_next_difficulty(),
+            "nonce": 0, "miner": miner,
+        }
+        return {"job_id": mining_challenge(header), "previous_hash": self.tip_hash,
+                "difficulty": header["difficulty"],
+                "target": format(1 << (256 - header["difficulty"]), "064x"),
+                "header": header}
 
     def append(self, header: Dict) -> str:
         if self.height >= MAX_CHAIN_LENGTH:
