@@ -1,90 +1,117 @@
-# Microcoin peer-to-peer testnet prototype
+# Microcoin peer-to-peer testnet
 
-This is an isolated header-chain testnet prototype. It is not connected to the
-legacy Server.py account database and does not implement wallet balances,
-payments, transaction relay, or production coin issuance.
+This repository directory contains an experimental header-chain testnet node.
+It is **not a production payment network**: there are no transactions, balances,
+wallet keys, signatures, scripts, issuance rules, or spend validation.
 
-## Consensus and mining jobs
+## Protocol prototype
 
-- Network: microcoin-testnet-v1
-- Block ID: BLAKE2s-256 over the complete canonical sorted-key JSON header.
-- Proof of work: BLAKE2s-256 over the 32-byte job challenge followed by the
-  nonce encoded as ASCII decimal digits.
-- The challenge hashes the canonical header template without nonce. It commits
-  to previous block hash, height, timestamp, difficulty, network, protocol,
-  and miner tag.
-- Target block interval: 180 seconds (3 minutes).
-- Difficulty: deterministic Kolka-v3-style adjustment from observed block
-  intervals, independently validated by every peer.
+- Network ID: `microcoin-testnet-v1`
+- Block ID: BLAKE2s-256 over canonical sorted-key JSON header bytes.
+- Mining proof: BLAKE2s-256 over the 32-byte nonce-independent challenge plus
+  the nonce as ASCII decimal digits.
+- Target interval: 180 seconds.
+- Difficulty: deterministic Kolka-v3-style adjustment based on observed block
+  intervals, validated by each peer.
 - Chain selection: greatest cumulative proof-of-work.
-- Difficulty bounds: 4..20 bits; first block starts at 12 bits.
+- Current difficulty bounds: 4..20 bits.
 
-### Get a mining job
+Mining job endpoint:
 
     curl 'http://127.0.0.1:18444/v1/mining/job?miner=my-worker'
 
-The JSON response includes job_id, previous_hash, difficulty, target, and a
-complete header template with nonce set to zero. A miner loops over nonce
-values and calculates:
-
-    digest = hashlib.blake2s(
-        bytes.fromhex(job["job_id"]) + str(nonce).encode("ascii"),
-        digest_size=32,
-    ).hexdigest()
-    if int(digest, 16) < (1 << (256 - job["difficulty"])):
-        # submit the header template with this nonce
-
-Submit a found header:
+Submit a completed header:
 
     curl -X POST http://127.0.0.1:18444/v1/mining/submit \
       -H 'Content-Type: application/json' \
       -d '{"header": {"...": "complete header template with found nonce"}}'
 
-The node validates the current tip, expected difficulty, and proof before
-persisting and announcing the block. Jobs become stale when another block is
-accepted; request a fresh job after a stale-job rejection. This is job
-generation and submission, not a packaged miner or pool.
+Jobs are tied to the current tip and become stale when another block is
+accepted. The node validates proof-of-work and consensus fields before storing.
 
-## Address format
+## Addresses
 
-Addresses use Bitcoin SegWit-style Bech32/Bech32m encoding with the Microcoin
-human-readable prefix `MC`. Displayed addresses therefore begin with `MC1`
-and are uppercase (Bech32 requires one consistent case). Witness version 0
-uses Bech32; later witness versions use Bech32m. The codec is in
-`decentralization/address.py` and provides `encode_address(program, version)`
-and `decode_address(address)`. It validates the prefix, checksum, witness
-version, and program length. It does not generate keys, derive public keys,
-or implement transaction scripts or spending.
+The codec in `address.py` uses Bitcoin SegWit Bech32/Bech32m with the
+human-readable prefix `mc`, displayed as uppercase `MC1...`. It implements
+witness-program encoding and decoding only. It does **not** create keys,
+derive public keys, define output scripts, sign transactions, or establish
+that an address can receive or spend coins. Do not use generated addresses
+for funds.
 
-## Storage and peer discovery
+## Node API
 
-SQLite stores the validated header chain and known peer URLs. The default file
-is microcoin-node.sqlite3; override it with --database.
+- `GET /healthz` — process health check.
+- `GET /v1/status` — chain status.
+- `GET /v1/peers` — known peers.
+- `GET /v1/headers` — current header chain.
+- `GET /v1/mining/job?miner=...` — mining job.
+- `POST /v1/mining/submit` — submit a solved header.
+- `POST /v1/peers` — add a peer.
+- `POST /v1/headers` and `POST /v1/gossip` — exchange headers and peers.
 
-Peers exchange REST JSON over HTTP(S). Gossip shares known peer URLs and
-validated header chains. The configured bootstrap seed is
-https://zmserv.pythonanywhere.com; it is a peer-discovery entry point, not a
-trusted consensus authority. Each node verifies headers itself.
+The HTTP API is intended to sit behind a TLS reverse proxy. The Docker Compose
+example binds its port to loopback by default. Do not expose the plain HTTP
+listener directly to the public internet.
 
-## Run a node
+## Run locally
 
-    python -m decentralization.node --host 0.0.0.0 --port 18444
+    python -m decentralization.node --host 127.0.0.1 --port 18444
 
-Inspect status and peers:
+Configuration can be supplied through CLI arguments or environment variables:
+`MICROCOIN_HOST`, `MICROCOIN_PORT`, `MICROCOIN_DATABASE`,
+`MICROCOIN_SEED`, and `MICROCOIN_GOSSIP_INTERVAL`.
 
-    curl http://127.0.0.1:18444/v1/status
-    curl http://127.0.0.1:18444/v1/peers
-    curl http://127.0.0.1:18444/v1/headers
+## Container deployment
 
-Run tests:
+    cp .env.example .env
+    # Edit .env and verify the seed endpoint is a Microcoin peer.
+    docker compose up -d --build
+    docker compose logs -f microcoin-node
 
+Persistent SQLite data is stored in the `microcoin-data` volume. The container
+runs as a non-root user, drops Linux capabilities, uses a read-only root
+filesystem, and publishes only to `127.0.0.1:18444`. Put Caddy or another
+maintained TLS reverse proxy in front if remote access is needed. Example
+configuration: `deploy/Caddyfile.example`.
+
+## Linux systemd deployment
+
+Install the repository under `/opt/microcoin`, create a dedicated `microcoin`
+system user, install the unit from `deploy/microcoin-node.service`, then run:
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now microcoin-node
+    sudo systemctl status microcoin-node
+
+Adjust the unit's paths and seed URL for the host. Keep the SQLite directory
+writable only by the service account.
+
+## Validation
+
+Run:
+
+    python -m compileall -q decentralization tests
     python -m unittest discover -s tests -v
 
-## Current scope and cautions
+GitHub Actions runs these checks on pushes and pull requests for Python 3.11,
+3.12, and 3.13.
 
-This remains an experimental, header-only testnet. It has no transaction
-validation, wallet, reward logic, chain-state database, retarget averaging
-window, median-time-past rule, timestamp future bound, peer authentication,
-or production-grade abuse protections. SQLite persists headers and peer
-addresses only. The seed service must expose this same REST protocol before
-it can bootstrap peers. Do not treat this prototype as a live payment network.
+## Important limitations before any real deployment
+
+This is operational scaffolding for a development/test network, not a
+production-ready blockchain. In particular it still lacks:
+
+- transaction format, validation, mempool, fees, and replay protection;
+- private-key generation/storage, signing, wallet recovery, and script rules;
+- block rewards, issuance schedule, and transaction state database;
+- median-time-past, bounded future timestamps, and a robust retarget window;
+- peer identity/authentication, Sybil resistance, peer scoring, and robust
+  abuse/rate controls;
+- bounded/incremental header synchronization and scalable chain storage;
+- protocol/version upgrade rules, independent security review, fuzzing,
+  interoperability vectors, and disaster-recovery procedures.
+
+The seed URL is only a bootstrap hint. It must run the same protocol and is not
+a trusted consensus authority. Do not use this prototype to store keys or
+handle funds. The consensus rules are not frozen; changing them after a live
+network starts would require an explicit protocol upgrade plan.
