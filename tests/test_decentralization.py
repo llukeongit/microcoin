@@ -1,7 +1,9 @@
 import hashlib
+import tempfile
 import unittest
+from pathlib import Path
 from decentralization.consensus import DEFAULT_DIFFICULTY, GENESIS_HEADER, HeaderChain, ConsensusError, header_hash, mining_challenge, proof_hash
-from decentralization.node import normalize_peer
+from decentralization.node import MicrocoinNode, normalize_peer
 from decentralization.address import AddressError, decode_address, encode_address
 
 
@@ -65,11 +67,45 @@ class ConsensusTests(unittest.TestCase):
         with self.assertRaises(ConsensusError):
             HeaderChain.from_headers([{"height": 0}])
 
+
+class NodeTests(unittest.TestCase):
     def test_peer_url_validation(self):
         self.assertEqual(normalize_peer("http://127.0.0.1:18444/"), "http://127.0.0.1:18444")
         with self.assertRaises(ValueError):
             normalize_peer("file:///etc/passwd")
+        with self.assertRaises(ValueError):
+            normalize_peer("https://user:pass@example.com")
 
+    def test_storage_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = str(Path(directory) / "node.sqlite3")
+            node = MicrocoinNode(host="127.0.0.1", port=18444, seed=None, database=database)
+            header = mine_header(node.chain.headers[-1], 180, DEFAULT_DIFFICULTY)
+            node.submit_mined_header(header)
+            node.add_peer("https://peer.example")
+            node.storage.close()
+            restarted = MicrocoinNode(host="127.0.0.1", port=18444, seed=None, database=database)
+            try:
+                self.assertEqual(restarted.chain.height, 1)
+                self.assertIn("https://peer.example", restarted.peer_list())
+            finally:
+                restarted.storage.close()
+
+    def test_stale_mining_header_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            node = MicrocoinNode(seed=None, database=str(Path(directory) / "node.sqlite3"))
+            try:
+                job = node.get_mining_job("worker-a")
+                header = mine_header(node.chain.headers[-1], job["header"]["timestamp"],
+                                     job["difficulty"], "worker-a")
+                node.submit_mined_header(header)
+                with self.assertRaises(ConsensusError):
+                    node.submit_mined_header(header)
+            finally:
+                node.storage.close()
+
+
+class AddressTests(unittest.TestCase):
     def test_address_round_trip_v0_key_hash(self):
         program = bytes(range(20))
         address = encode_address(program, 0)
@@ -96,6 +132,10 @@ class ConsensusTests(unittest.TestCase):
         mixed = address[:3].lower() + address[3:]
         with self.assertRaises(AddressError):
             decode_address(mixed)
+
+    def test_address_rejects_invalid_witness_program_length(self):
+        with self.assertRaises(AddressError):
+            encode_address(b"short", 0)
 
 
 if __name__ == "__main__":
