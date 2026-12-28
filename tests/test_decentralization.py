@@ -2,6 +2,7 @@ import hashlib
 import unittest
 from decentralization.consensus import DEFAULT_DIFFICULTY, GENESIS_HEADER, HeaderChain, ConsensusError, header_hash, mining_challenge, proof_hash
 from decentralization.node import normalize_peer
+from decentralization.address import AddressError, decode_address, encode_address
 
 
 def mine_header(previous, timestamp, difficulty, miner="test-miner"):
@@ -68,6 +69,33 @@ class ConsensusTests(unittest.TestCase):
         self.assertEqual(normalize_peer("http://127.0.0.1:18444/"), "http://127.0.0.1:18444")
         with self.assertRaises(ValueError):
             normalize_peer("file:///etc/passwd")
+
+    def test_address_round_trip_v0_key_hash(self):
+        program = bytes(range(20))
+        address = encode_address(program, 0)
+        self.assertTrue(address.startswith("MC1"))
+        self.assertEqual(address, address.upper())
+        self.assertEqual(decode_address(address), (0, program))
+
+    def test_address_round_trip_v1_program(self):
+        program = bytes(range(32))
+        address = encode_address(program, 1)
+        self.assertTrue(address.startswith("MC1"))
+        self.assertEqual(decode_address(address.lower()), (1, program))
+
+    def test_address_rejects_wrong_prefix_and_checksum(self):
+        address = encode_address(bytes(range(20)), 0)
+        with self.assertRaises(AddressError):
+            decode_address("BC" + address[2:])
+        replacement = ("Q" if address[-1] != "Q" else "P")
+        with self.assertRaises(AddressError):
+            decode_address(address[:-1] + replacement)
+
+    def test_address_rejects_mixed_case(self):
+        address = encode_address(bytes(range(20)), 0)
+        mixed = address[:3].lower() + address[3:]
+        with self.assertRaises(AddressError):
+            decode_address(mixed)
 
 
 if __name__ == "__main__":
