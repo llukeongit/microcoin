@@ -45,6 +45,17 @@ persisting and announcing the block. Jobs become stale when another block is
 accepted; request a fresh job after a stale-job rejection. This is job
 generation and submission, not a packaged miner or pool.
 
+## Address format
+
+Addresses use Bitcoin SegWit-style Bech32/Bech32m encoding with the Microcoin
+human-readable prefix `MC`. Displayed addresses therefore begin with `MC1`
+and are uppercase (Bech32 requires one consistent case). Witness version 0
+uses Bech32; later witness versions use Bech32m. The codec is in
+`decentralization/address.py` and provides `encode_address(program, version)`
+and `decode_address(address)`. It validates the prefix, checksum, witness
+version, and program length. It does not generate keys, derive public keys,
+or implement transaction scripts or spending.
+
 ## Storage and peer discovery
 
 SQLite stores the validated header chain and known peer URLs. The default file
