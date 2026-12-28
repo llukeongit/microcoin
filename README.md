@@ -15,3 +15,15 @@ A fresh database/chain is required to start a clean Microcoin chain with the new
 ## Scope
 
 This repository is an early development codebase. Consensus rules, peer discovery, transaction validation, wallet software, and miner software still need to be specified and implemented.
+
+## Experimental peer-to-peer work
+
+A separate, header-only P2P testnet prototype now lives in `decentralization/`.
+It implements a fixed testnet genesis, BLAKE2s-256 header hashing, a low fixed
+proof-of-work target, cumulative-work chain selection, and HTTP peer/header
+exchange. It is intentionally isolated from the legacy account and balance
+server.
+
+See [decentralization/README.md](decentralization/README.md) for local two-peer
+instructions and limitations. This is a development prototype, not a
+production decentralized currency network.
