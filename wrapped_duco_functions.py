@@ -10,7 +10,7 @@ Duino-Coin Team & Community 2019-2021
 import sqlite3
 import traceback
 import datetime
-from hashlib import sha1
+from hashlib import blake2s
 from Server import DATABASE as database
 from Server import DB_TIMEOUT as database_timeout
 from Server import CONFIG_TRANSACTIONS as config_db_transactions
@@ -132,7 +132,7 @@ def protocol_wrap_wduco(username, tron_address, amount):
                 if trontxfeedback:
                     admin_print("Successful wrap")
                     now = datetime.datetime.now()
-                    lastBlockHash = sha1(bytes(
+                    lastBlockHash = blake2s(bytes(
                         str(tron_address)+str(now), encoding='utf8')
                     ).hexdigest()
                     try:
@@ -275,7 +275,7 @@ def protocol_unwrap_wduco(username, tron_address, amount):
                                 now = datetime.datetime.now()
                                 formatteddatetime = now.strftime(
                                     "%d/%m/%Y %H:%M:%S")
-                                lastBlockHash = sha1(
+                                lastBlockHash = blake2s(
                                     bytes(str(tron_address)+str(now),
                                           encoding='utf8')
                                 ).hexdigest()
