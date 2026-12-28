@@ -1,13 +1,14 @@
-"""Bitcoin SegWit-style address codec for the Microcoin testnet.
+"""Bitcoin-compatible SegWit Bech32/Bech32m codec for Microcoin.
 
-Uses the Bech32/Bech32m format with the network human-readable prefix "MC".
-This module encodes/decodes witness programs; it does not manage private keys.
+The canonical human-readable prefix is lowercase "mc" for checksum
+calculation. Addresses are rendered uppercase as "MC1...".
+This module encodes/decodes witness programs; it does not manage keys.
 """
 from __future__ import annotations
 
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 CHARSET_REV = {char: index for index, char in enumerate(CHARSET)}
-HRP = "MC"
+HRP = "mc"
 BECH32_CONST = 1
 BECH32M_CONST = 0x2BC830A3
 
@@ -74,7 +75,7 @@ def encode_address(witness_program: bytes, witness_version: int = 0) -> str:
     data = [witness_version] + _convertbits(witness_program, 8, 5, True)
     constant = BECH32_CONST if witness_version == 0 else BECH32M_CONST
     combined = data + _checksum(HRP, data, constant)
-    return HRP + "1" + "".join(CHARSET[value] for value in combined).upper()
+    return HRP + "1" + "".join(CHARSET[value] for value in combined)
 
 
 def decode_address(address: str):
@@ -83,7 +84,7 @@ def decode_address(address: str):
         raise AddressError("address length is invalid")
     if address.lower() != address and address.upper() != address:
         raise AddressError("mixed-case address is not allowed")
-    value = address.upper()
+    value = address.lower()
     separator = value.rfind("1")
     if separator < 1 or separator + 7 > len(value):
         raise AddressError("address separator or checksum is invalid")
@@ -91,7 +92,7 @@ def decode_address(address: str):
     if hrp != HRP:
         raise AddressError("address must use the MC prefix")
     try:
-        data = [CHARSET_REV[char.lower()] for char in value[separator + 1:]]
+        data = [CHARSET_REV[char] for char in value[separator + 1:]]
     except KeyError as exc:
         raise AddressError("address contains an invalid character") from exc
     if len(data) < 7:
