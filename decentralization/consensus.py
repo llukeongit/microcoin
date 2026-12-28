@@ -1,4 +1,4 @@
-"""Small, deterministic header-chain prototype for the Microcoin testnet."""
+"""Deterministic BLAKE2s-256 header consensus for the Microcoin testnet."""
 from __future__ import annotations
 import hashlib
 import json
@@ -6,20 +6,17 @@ from typing import Dict, Iterable, List
 
 NETWORK_ID = "microcoin-testnet-v1"
 PROTOCOL_VERSION = 1
+TARGET_BLOCK_SECONDS = 180
 DEFAULT_DIFFICULTY = 12
+MIN_DIFFICULTY = 4
 MAX_DIFFICULTY = 20
 MAX_CHAIN_LENGTH = 10000
 ZERO_HASH = "0" * 64
 
 GENESIS_HEADER = {
-    "version": PROTOCOL_VERSION,
-    "network": NETWORK_ID,
-    "height": 0,
-    "previous_hash": ZERO_HASH,
-    "timestamp": 0,
-    "difficulty": 0,
-    "nonce": 0,
-    "miner": "microcoin-testnet-genesis",
+    "version": PROTOCOL_VERSION, "network": NETWORK_ID, "height": 0,
+    "previous_hash": ZERO_HASH, "timestamp": 0, "difficulty": 0,
+    "nonce": 0, "miner": "microcoin-testnet-genesis",
 }
 
 
@@ -46,7 +43,24 @@ def block_work(difficulty: int) -> int:
     return 1 << difficulty
 
 
-def validate_header(header: Dict, previous: Dict) -> str:
+def next_difficulty(previous: Dict, before_previous: Dict | None) -> int:
+    """Kolka-v3-style deterministic adjustment from the last observed block interval."""
+    current = previous["difficulty"]
+    if previous["height"] == 0 or before_previous is None:
+        return DEFAULT_DIFFICULTY
+    elapsed = max(1, previous["timestamp"] - before_previous["timestamp"])
+    p = 2.0 - (elapsed / TARGET_BLOCK_SECONDS)
+    adjusted = current
+    # Preserve Kolka's 1.0..1.1 deadband.
+    if p < 1.0 or p > 1.1:
+        if p <= 0:
+            adjusted = int((current / (abs(p) + 2.0)) * 0.9) + 1
+        else:
+            adjusted = int(current * p)
+    return max(MIN_DIFFICULTY, min(MAX_DIFFICULTY, int(adjusted)))
+
+
+def validate_header(header: Dict, previous: Dict, before_previous: Dict | None = None) -> str:
     if not isinstance(header, dict):
         raise ConsensusError("header must be an object")
     required = {"version", "network", "height", "previous_hash", "timestamp", "difficulty", "nonce", "miner"}
@@ -64,8 +78,9 @@ def validate_header(header: Dict, previous: Dict) -> str:
         raise ConsensusError("timestamp must be an integer")
     if header["timestamp"] <= previous["timestamp"]:
         raise ConsensusError("timestamp must increase")
-    if header["difficulty"] != DEFAULT_DIFFICULTY:
-        raise ConsensusError("unexpected testnet difficulty")
+    expected = next_difficulty(previous, before_previous)
+    if isinstance(header["difficulty"], bool) or header["difficulty"] != expected:
+        raise ConsensusError("unexpected difficulty; expected %d" % expected)
     if isinstance(header["nonce"], bool) or not isinstance(header["nonce"], int) or header["nonce"] < 0:
         raise ConsensusError("nonce must be a non-negative integer")
     if not isinstance(header["miner"], str) or not header["miner"] or len(header["miner"]) > 64:
@@ -78,7 +93,7 @@ def validate_header(header: Dict, previous: Dict) -> str:
 
 
 class HeaderChain:
-    """In-memory testnet header chain with cumulative-work selection."""
+    """In-memory validated header chain with cumulative-work selection."""
     def __init__(self) -> None:
         self.headers: List[Dict] = [dict(GENESIS_HEADER)]
         self.hashes: List[str] = [GENESIS_HASH]
@@ -95,10 +110,15 @@ class HeaderChain:
     def export(self) -> List[Dict]:
         return [dict(item) for item in self.headers]
 
+    def expected_next_difficulty(self) -> int:
+        before = self.headers[-2] if len(self.headers) > 1 else None
+        return next_difficulty(self.headers[-1], before)
+
     def append(self, header: Dict) -> str:
         if self.height >= MAX_CHAIN_LENGTH:
             raise ConsensusError("test chain length limit reached")
-        digest = validate_header(header, self.headers[-1])
+        before = self.headers[-2] if len(self.headers) > 1 else None
+        digest = validate_header(header, self.headers[-1], before)
         self.headers.append(dict(header))
         self.hashes.append(digest)
         self.cumulative_work += block_work(header["difficulty"])
@@ -125,10 +145,8 @@ class HeaderChain:
         return True
 
     def status(self) -> Dict:
-        return {
-            "network": NETWORK_ID,
-            "protocol": PROTOCOL_VERSION,
-            "height": self.height,
-            "tip": self.tip_hash,
-            "cumulative_work": str(self.cumulative_work),
-        }
+        return {"network": NETWORK_ID, "protocol": PROTOCOL_VERSION,
+                "height": self.height, "tip": self.tip_hash,
+                "difficulty": self.expected_next_difficulty(),
+                "target_block_seconds": TARGET_BLOCK_SECONDS,
+                "cumulative_work": str(self.cumulative_work)}
