@@ -46,7 +46,8 @@ def block_work(difficulty: int) -> int:
 def next_difficulty(previous: Dict, before_previous: Dict | None) -> int:
     """Kolka-v3-style deterministic adjustment from the last observed block interval."""
     current = previous["difficulty"]
-    if previous["height"] == 0 or before_previous is None:
+    if previous["height"] < 2 or before_previous is None:
+        # Genesis has timestamp zero, so its first child is not a real mining interval.
         return DEFAULT_DIFFICULTY
     elapsed = max(1, previous["timestamp"] - before_previous["timestamp"])
     p = 2.0 - (elapsed / TARGET_BLOCK_SECONDS)
