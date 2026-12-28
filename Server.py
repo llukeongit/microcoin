@@ -3680,7 +3680,7 @@ def create_databases():
         #    print("added column")
 
         if not ospath.isfile(BLOCKCHAIN):
-            # SHA1 of duino-coin
+            # BLAKE2s-256 genesis hash for Microcoin
             global_last_block_hash = blake2s(b"MICROCOIN-GENESIS-V1").hexdigest()
             global_blocks = 1
             with sqlconn(BLOCKCHAIN, timeout=DB_TIMEOUT) as conn:
