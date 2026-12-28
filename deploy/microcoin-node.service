@@ -13,6 +13,8 @@ Environment=MICROCOIN_HOST=127.0.0.1
 Environment=MICROCOIN_PORT=18444
 Environment=MICROCOIN_DATABASE=/var/lib/microcoin/node.sqlite3
 Environment=MICROCOIN_SEED=https://zmserv.pythonanywhere.com
+# Set this to the public HTTPS URL of this node before joining a network.
+Environment=MICROCOIN_ADVERTISE_URL=
 Environment=MICROCOIN_GOSSIP_INTERVAL=15
 StateDirectory=microcoin
 StateDirectoryMode=0750
