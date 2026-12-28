@@ -28,7 +28,7 @@ import ast
 
 from statistics import mean
 from random import randint, choice
-from hashlib import sha1
+from hashlib import blake2s
 from time import time, mktime
 from sys import exit
 from re import sub, match
@@ -188,7 +188,7 @@ duco_prices = {
 }
 DUCO_EMAIL_V = DUCO_EMAIL
 global_blocks = 1
-global_last_block_hash = "ba29a15896fd2d792d5c4b60668bf2b9feebc51d"
+global_last_block_hash = blake2s(b"MICROCOIN-GENESIS-V1").hexdigest()
 global_cpu_usage, global_ram_usage, global_connections = 35, 50, 1000
 minerapi, pool_rewards, balance_queue, tx_queue = {}, {}, {}, {}
 lastsync = {"master-server": 0}
@@ -201,7 +201,7 @@ cached_balances, cached_logins = {}, {}
 lock = threading.Lock()
 shop_mercy_list = []
 shop_bowtie_list = []
-last_block = "DUCO-S1"
+last_block = "MICROCOIN-BLAKE2S-256"
 blocked_miners = []
 
 with open('config/emails/register.html', 'r') as file:
@@ -550,7 +550,7 @@ def create_transaction(sender: str,
             timestamp = now().strftime("%d/%m/%Y %H:%M:%S")
 
             randomz = randint(-281100000, 281100000)
-            last_block_hash = sha1(
+            last_block_hash = blake2s(
                 bytes(str(randomz*0.0000003)
                       + str(sender)
                       + str(amount)
@@ -1363,7 +1363,7 @@ def protocol_ban(username: str):
 
         # Generate TXID
         random = randint(-281200, 281200)
-        global_last_block_hash_cp = sha1(
+        global_last_block_hash_cp = blake2s(
             bytes(str(username)+str(recipient)+str(random)+str(memo),
                   encoding='utf8')).hexdigest()
 
@@ -1456,13 +1456,13 @@ def unjail(username):
         
 
 def generate_block(username, reward, new_block_hash, connection, xxhash=False):
-    algo = "DUCO-S1"
+    algo = "MICROCOIN-BLAKE2S-256"
     if connection:
         reward += BLOCK_REWARD
 
     if not new_block_hash:
         random = randint(-281100, 281100)
-        new_block_hash = sha1(
+        new_block_hash = blake2s(
             bytes(str(username)+str(reward)+str(random),
                   encoding='ascii')).hexdigest()
 
@@ -1511,7 +1511,7 @@ def check_workers(ip_workers, usr_workers):
 
 
 def create_share(last_block_hash, difficulty, xxhash=False):
-    """ Creates and returns a job for DUCO-S1 algo """
+    """ Creates and returns a job for MICROCOIN-BLAKE2S-256 algo """
     last_block_hash_cp = last_block_hash
     try:
         try:
@@ -1523,12 +1523,9 @@ def create_share(last_block_hash, difficulty, xxhash=False):
             str(last_block_hash_cp)
             + str(numeric_result))
 
-        try:
-            expected_hash = libducohash.hash(expected_hash_str)
-        except:
-            expected_hash = sha1(
-                bytes(expected_hash_str, encoding='ascii')
-            ).hexdigest()
+        expected_hash = blake2s(
+            bytes(expected_hash_str, encoding='ascii')
+        ).hexdigest()
 
         job = [last_block_hash_cp, expected_hash, numeric_result]
         return job
@@ -1538,7 +1535,7 @@ def create_share(last_block_hash, difficulty, xxhash=False):
 
 def protocol_mine(data, connection, address, using_xxhash=False):
     """
-    DUCO-S1 Mining protocol handler
+    MICROCOIN-BLAKE2S-256 Mining protocol handler
     Takes:  data (JOB,username,requested_difficulty),
             connection object, minerapi access
     Returns to main thread if non-mining data is submitted
@@ -1656,12 +1653,8 @@ def protocol_mine(data, connection, address, using_xxhash=False):
                     perm_ban(ip_addr)
                 return thread_id
 
-        try:
-            job = libducohash.create_share(
-                global_last_block_hash_cp, str(difficulty))
-        except:
-            job = create_share(
-                global_last_block_hash_cp, difficulty)
+        job = create_share(
+            global_last_block_hash_cp, difficulty)
 
         # Sending job
         send_data(job[0] + "," + job[1] + "," + str(difficulty) + "\n",
@@ -1845,7 +1838,7 @@ def protocol_mine(data, connection, address, using_xxhash=False):
                 "wd":  wallet_id
             }
 
-            thread_miner_api["al"] = "DUCO-S1"
+            thread_miner_api["al"] = "MICROCOIN-BLAKE2S-256"
 
             minerapi[thread_id] = thread_miner_api
 
@@ -2191,7 +2184,7 @@ def create_main_api_file():
                     if username in banlist or minerapi[miner]["h"] > 10_000_000:
                         continue
 
-                    if minerapi[miner]["al"] == "DUCO-S1":
+                    if minerapi[miner]["al"] == "MICROCOIN-BLAKE2S-256":
                         ducos1_hashrate += minerapi[miner]["h"]
                     else:
                         xxhash_hashrate += minerapi[miner]["h"]
@@ -2293,7 +2286,7 @@ def create_main_api_file():
                 "Last sync":             timeS,
                 "Net energy usage":      net_wattage,
                 "Pool hashrate":         total_hashrate,
-                "DUCO-S1 hashrate":      ducos1_hashrate,
+                "MICROCOIN-BLAKE2S-256 hashrate":      ducos1_hashrate,
                 "XXHASH hashrate":       xxhash_hashrate,
                 "Duco price":            duco_prices["max"],
                 "Duco price XMG":        duco_prices["xmg"],
@@ -2866,7 +2859,7 @@ def protocol_send_funds(data, connection, username, ip_addr):
 
         # Generate TXID
         random = randint(-281100, 281100)
-        global_last_block_hash_cp = sha1(
+        global_last_block_hash_cp = blake2s(
             bytes(str(username)+str(data)+str(random)+str(memo),
                   encoding='ascii')).hexdigest()
 
@@ -3386,9 +3379,9 @@ def handle(connection, address):
 
             elif data[0] == "JOB":
                 """
-                Client requested the DUCO-S1 mining protocol,
+                Client requested the MICROCOIN-BLAKE2S-256 mining protocol,
                 it's not our job so we pass him to the
-                DUCO-S1 job handler
+                MICROCOIN-BLAKE2S-256 job handler
                 """
                 #thread_id = protocol_mine(data, connection, address)
                 #username = data[1]
@@ -3688,7 +3681,7 @@ def create_databases():
 
         if not ospath.isfile(BLOCKCHAIN):
             # SHA1 of duino-coin
-            global_last_block_hash = "ba29a15896fd2d792d5c4b60668bf2b9feebc51d"
+            global_last_block_hash = blake2s(b"MICROCOIN-GENESIS-V1").hexdigest()
             global_blocks = 1
             with sqlconn(BLOCKCHAIN, timeout=DB_TIMEOUT) as conn:
                 datab = conn.cursor()
