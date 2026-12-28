@@ -1,0 +1,28 @@
+services:
+  microcoin-node:
+    build: .
+    image: microcoin-node:local
+    container_name: microcoin-node
+    restart: unless-stopped
+    init: true
+    environment:
+      MICROCOIN_HOST: 0.0.0.0
+      MICROCOIN_PORT: 18444
+      MICROCOIN_DATABASE: /data/microcoin-node.sqlite3
+      MICROCOIN_SEED: ${MICROCOIN_SEED:-https://zmserv.pythonanywhere.com}
+      MICROCOIN_GOSSIP_INTERVAL: ${MICROCOIN_GOSSIP_INTERVAL:-15}
+    ports:
+      - "127.0.0.1:18444:18444"
+    volumes:
+      - microcoin-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+
+volumes:
+  microcoin-data:
