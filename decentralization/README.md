@@ -1,52 +1,65 @@
 # Microcoin peer-to-peer testnet prototype
 
-This package is the first isolated step toward decentralization. It is **not**
-connected to the legacy Server.py account database and does not move balances,
-accept payments, or operate a production cryptocurrency network.
+This is an isolated header-chain testnet prototype. It is not connected to the
+legacy Server.py account database and does not implement wallet balances,
+payments, transaction relay, or production coin issuance.
 
-## What exists
+## Consensus parameters
 
-- A separate microcoin-testnet-v1 network identifier.
-- Deterministic BLAKE2s-256 block-header serialization and hashing.
-- A fixed-difficulty proof-of-work header rule for controlled testnet experiments.
-- Header-link validation, a fixed genesis, and cumulative-work chain selection.
-- A small HTTP peer API for status, peer lists, header exchange, and chain announcements.
-- Request-size limits and peer URL validation.
-- Unit tests for core validation behavior.
+- Network: `microcoin-testnet-v1`
+- Header digest: BLAKE2s-256 over canonical sorted-key JSON.
+- Target block interval: **180 seconds (3 minutes)**.
+- Difficulty: deterministic Kolka-v3-style adjustment from the previous
+  observed block interval. Every peer independently validates the expected value.
+- Chain selection: greatest cumulative proof-of-work.
+- Difficulty bounds: 4..20 bits; first block starts at 12 bits.
 
-## Run two local peers
+The adjustment adapts Kolka's share-time proportional idea to block intervals,
+including its 1.0..1.1 no-adjustment band. It is a consensus adaptation, not a
+byte-for-byte reuse of pool-side miner difficulty code.
 
-From the repository root:
+## Storage and peer discovery
 
-    python -m decentralization.node --host 127.0.0.1 --port 18444
+SQLite stores the validated header chain and known peer URLs. The default file
+is `microcoin-node.sqlite3`; override it with `--database`.
 
-In another terminal:
+Peers exchange REST JSON over HTTP(S). Gossip shares known peer URLs and
+validated header chains. The configured bootstrap seed is
+`https://zmserv.pythonanywhere.com`; it is a peer-discovery entry point, not
+a trusted consensus authority. Each node verifies headers itself.
 
-    python -m decentralization.node --host 127.0.0.1 --port 18445 --peer http://127.0.0.1:18444
+## Run a node
 
-Inspect a peer:
+```sh
+python -m decentralization.node --host 0.0.0.0 --port 18444
+```
 
-    curl http://127.0.0.1:18444/v1/status
-    curl http://127.0.0.1:18444/v1/headers
+Add another peer:
 
-Run the tests:
+```sh
+python -m decentralization.node --host 0.0.0.0 --port 18445 --peer http://127.0.0.1:18444
+```
 
-    python -m unittest discover -s tests -v
+Inspect node status and peers:
 
-## Current limitations
+```sh
+curl http://127.0.0.1:18444/v1/status
+curl http://127.0.0.1:18444/v1/peers
+curl http://127.0.0.1:18444/v1/headers
+```
 
-This is a header-only protocol prototype. It deliberately has no transaction
-relay, wallet, account balances, coin issuance, reward distribution, persistent
-chain database, peer authentication, TLS policy, difficulty retargeting, or
-Sybil-resistant peer discovery. The HTTP peer API is suitable only for isolated
-development experiments.
+Run tests:
 
-The current difficulty is fixed at 12 bits to make testnet proof-of-work cheap.
-That setting is not suitable for a public network. Cumulative work is only
-meaningful after the consensus and difficulty rules are fully specified.
+```sh
+python -m unittest discover -s tests -v
+```
 
-Do not connect this prototype to the legacy centralized server or treat its
-headers as proof of production consensus. The next design stage must specify
-signed transactions, deterministic state transitions, persistent storage,
-reorg handling, peer trust limits, and a complete adversarial consensus model
-before any production integration.
+## Current scope and cautions
+
+This remains an experimental, header-only testnet. It has no transaction
+validation, wallet, mining client, reward logic, chain-state database,
+retarget averaging window, median-time-past rule, timestamp future bound,
+peer identity/authentication, or production-grade abuse protections.
+SQLite currently persists headers and peer addresses only. The seed service
+must expose this same REST protocol before it can bootstrap peers. Do not treat
+this prototype as a live payment network.
