@@ -1,0 +1,5 @@
+# Example TLS reverse proxy. Configure DNS and firewall before enabling.
+node.example.net {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:18444
+}
