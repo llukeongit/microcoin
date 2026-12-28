@@ -1,29 +1,31 @@
 # Microcoin
 
-Microcoin is an independent cryptocurrency project based on a fork of the Duino-Coin server code.
+Microcoin is an independent cryptocurrency protocol experiment based on a
+fork of the Duino-Coin server code. The legacy server remains separate from the
+experimental peer-to-peer work.
 
-## Consensus hashing
+## Hashing
 
-The server's current mining-job hashes and generated transaction/block identifiers use **BLAKE2s-256** (32-byte digest, lowercase hexadecimal encoding). The mining protocol identifier is `MICROCOIN-BLAKE2S-256`.
+The Microcoin codebase uses **BLAKE2s-256** for its current hashing work.
+The experimental P2P header protocol hashes canonical block-header JSON with
+BLAKE2s-256.
 
 ## Development status
 
-This repository currently contains the server fork only. An independent miner, wallet software, peer-to-peer networking, and independently validated consensus have not yet been implemented. The current server remains centralized and must not be treated as a decentralized production network.
+The independent P2P testnet prototype lives in `decentralization/`. It now
+includes deterministic header validation, a three-minute target block
+interval with a Kolka-v3-style difficulty adjustment, SQLite persistence for
+headers and peer addresses, HTTP REST communication, and peer-list gossip.
 
-A fresh database/chain is required to start a clean Microcoin chain with the new genesis hash. Existing Duino-Coin databases contain legacy SHA-1 chain data and are not automatically migrated.
+The configured bootstrap seed is `https://zmserv.pythonanywhere.com`. It must
+run the matching Microcoin REST seed/peer API before it can provide discovery.
+It is not a trusted consensus authority: peers validate received headers and
+select the chain with the greatest cumulative proof-of-work themselves.
 
-## Scope
+The P2P code is still header-only. It has no transaction validation, wallet,
+miner integration, balances, reward distribution, or production-grade
+consensus protections. It is not connected to the legacy centralized account
+server and must not be treated as a live payment network.
 
-This repository is an early development codebase. Consensus rules, peer discovery, transaction validation, wallet software, and miner software still need to be specified and implemented.
-
-## Experimental peer-to-peer work
-
-A separate, header-only P2P testnet prototype now lives in `decentralization/`.
-It implements a fixed testnet genesis, BLAKE2s-256 header hashing, a low fixed
-proof-of-work target, cumulative-work chain selection, and HTTP peer/header
-exchange. It is intentionally isolated from the legacy account and balance
-server.
-
-See [decentralization/README.md](decentralization/README.md) for local two-peer
-instructions and limitations. This is a development prototype, not a
-production decentralized currency network.
+See [decentralization/README.md](decentralization/README.md) for setup,
+consensus details, REST endpoints, and current limitations.
