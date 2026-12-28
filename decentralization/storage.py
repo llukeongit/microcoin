@@ -1,4 +1,4 @@
-"""SQLite persistence for the experimental Microcoin header chain and peer table."""
+"""Durable SQLite persistence for the experimental Microcoin node."""
 import json
 import sqlite3
 from pathlib import Path
@@ -6,10 +6,17 @@ from pathlib import Path
 
 class NodeStorage:
     def __init__(self, path="microcoin-node.sqlite3"):
-        self.path = str(Path(path))
-        self.db = sqlite3.connect(self.path, check_same_thread=False)
+        raw_path = str(path)
+        if raw_path != ":memory:":
+            target = Path(raw_path).expanduser()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            raw_path = str(target)
+        self.path = raw_path
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("PRAGMA busy_timeout=30000")
+        self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("""CREATE TABLE IF NOT EXISTS headers (
             height INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, header_json TEXT NOT NULL
         )""")
