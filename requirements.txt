@@ -1,0 +1,8 @@
+requests
+psutil
+colorama
+bcrypt
+fastrand
+gevent
+shutil
+py3-validate-email
